@@ -1,15 +1,17 @@
 import { Duration } from 'aws-cdk-lib/core';
-import { ITable } from 'aws-cdk-lib/aws-dynamodb';
 import { IBucket } from 'aws-cdk-lib/aws-s3';
-import { Code, Function, Runtime } from 'aws-cdk-lib/aws-lambda';
+import { Code, Function, Runtime, LayerVersion } from 'aws-cdk-lib/aws-lambda';
 import { Effect, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import { IVpc, ISecurityGroup, SubnetSelection } from 'aws-cdk-lib/aws-ec2';
 
 type DetectShotChangesProps = {
   bucket: IBucket;
-  historyTable: ITable;
+  dbSecretArn: string;
+  dbUtilsLayer: LayerVersion;
+  vpc: IVpc;
+  securityGroups: ISecurityGroup[];
+  vpcSubnets: SubnetSelection;
 };
 
 export class DetectShotChanges extends Construct {
@@ -19,21 +21,22 @@ export class DetectShotChanges extends Construct {
     super(scope, id);
 
     this.handler = new Function(this, 'DetectShotChanges', {
-      code: Code.fromAsset(path.join(path.dirname(fileURLToPath(import.meta.url)), '../lambda-functions/detect-shot-changes')),
-      handler: 'index.handler',
-      runtime: Runtime.NODEJS_18_X,
+      code: Code.fromAsset('amplify/custom/lambda-functions/detect-shot-changes'),
+      handler: 'lambda_function.lambda_handler',
+      runtime: Runtime.PYTHON_3_12,
       timeout: Duration.minutes(15),
       environment: {
-        HISTORY_TABLE: props.historyTable.tableName,
+        DB_SECRET_ARN: props.dbSecretArn,
       },
       memorySize: 1024,
+      layers: [props.dbUtilsLayer],
+      vpc: props.vpc,
+      securityGroups: props.securityGroups,
+      vpcSubnets: props.vpcSubnets,
     });
 
     // Grant permissions to access S3
     props.bucket.grantRead(this.handler);
-
-    // Grant permissions to update DynamoDB
-    props.historyTable.grantWriteData(this.handler);
 
     // Add permissions for Rekognition
     this.handler.addToRolePolicy(
@@ -44,6 +47,15 @@ export class DetectShotChanges extends Construct {
           'rekognition:GetSegmentDetection'
         ],
         resources: ['*'],
+      })
+    );
+
+    // Add Secrets Manager permissions
+    this.handler.addToRolePolicy(
+      new PolicyStatement({
+        effect: Effect.ALLOW,
+        actions: ['secretsmanager:GetSecretValue'],
+        resources: [props.dbSecretArn],
       })
     );
   }

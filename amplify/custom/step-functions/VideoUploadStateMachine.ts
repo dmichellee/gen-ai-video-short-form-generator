@@ -3,15 +3,20 @@ import * as sfn from 'aws-cdk-lib/aws-stepfunctions'
 import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks'
 import { Construct } from 'constructs';
 import { Duration } from 'aws-cdk-lib/core';
-import { ITable } from 'aws-cdk-lib/aws-dynamodb';
 import { Role, ServicePrincipal, PolicyDocument, PolicyStatement } from 'aws-cdk-lib/aws-iam'
+import { Function as LambdaFunction, LayerVersion } from 'aws-cdk-lib/aws-lambda';
+import { IVpc, ISecurityGroup, SubnetSelection } from 'aws-cdk-lib/aws-ec2';
 
 import { ExtractTopics, ProcessTopics, ExtractTimeframe, DetectShotChanges } from '../resource';
 
 type VideoUploadStateMachineProps = {
   bucket: IBucket,
-  historyTable: ITable,
-  highlightTable: ITable
+  dbSecretArn: string,
+  dbUtilsLayer: LayerVersion,
+  vpc: IVpc,
+  securityGroups: ISecurityGroup[],
+  vpcSubnets: SubnetSelection,
+  dbOperationsLambda: LambdaFunction,
 };
 
 export class VideoUploadStateMachine extends Construct {
@@ -31,37 +36,45 @@ export class VideoUploadStateMachine extends Construct {
       managedPolicyArn: 'arn:aws:iam::aws:policy/AmazonS3FullAccess'
     });
 
+    const dbProps = {
+      dbSecretArn: props.dbSecretArn,
+      dbUtilsLayer: props.dbUtilsLayer,
+      vpc: props.vpc,
+      securityGroups: props.securityGroups,
+      vpcSubnets: props.vpcSubnets,
+    };
+
     // Lambda functions
     const extractTopics = new ExtractTopics(this, "ExtractTopicsFunc", {
       bucket: props.bucket,
-      highlightTable: props.highlightTable,
-      historyTable: props.historyTable
+      ...dbProps,
     });
 
     const processTopic = new ProcessTopics(this, "ProcessTopicFunc", {
       bucket: props.bucket,
-      highlightTable: props.highlightTable,
-      historyTable: props.historyTable
+      ...dbProps,
     });
 
     const extractTimeframe = new ExtractTimeframe(this, "ExtractTimeframeFunc", {
       bucket: props.bucket,
-      highlightTable: props.highlightTable
+      ...dbProps,
     });
     
     const detectShotChanges = new DetectShotChanges(this, "DetectShotChangesFunc", {
       bucket: props.bucket,
-      historyTable: props.historyTable
+      ...dbProps,
     });
 
     // Helper functions
-    const updateDDB = (stage: number) => {
-      return new tasks.DynamoUpdateItem(this, `UpdateDDBStage${stage}`, {
-        table: props.historyTable,
-        key: { id: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt("$.uuid")) },
-        updateExpression: "SET stage = :val",
-        expressionAttributeValues: { ":val": tasks.DynamoAttributeValue.fromNumber(stage) },
-        resultPath: sfn.JsonPath.DISCARD 
+    const updateDB = (stage: number) => {
+      return new tasks.LambdaInvoke(this, `UpdateDBStage${stage}`, {
+        lambdaFunction: props.dbOperationsLambda,
+        payload: sfn.TaskInput.fromObject({
+          operation: 'update_stage',
+          historyId: sfn.JsonPath.stringAt("$.uuid"),
+          stage: stage
+        }),
+        resultPath: sfn.JsonPath.DISCARD
       });
     };
 
@@ -90,10 +103,13 @@ export class VideoUploadStateMachine extends Construct {
       }
     });
 
-    // Get model ID from History table
-    const getModelId = new tasks.DynamoGetItem(this, 'GetModelId', {
-      table: props.historyTable,
-      key: { id: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt("$.uuid")) },
+    // Get model ID from database via Lambda
+    const getModelId = new tasks.LambdaInvoke(this, 'GetModelId', {
+      lambdaFunction: props.dbOperationsLambda,
+      payload: sfn.TaskInput.fromObject({
+        operation: 'get_history',
+        historyId: sfn.JsonPath.stringAt("$.uuid")
+      }),
       resultPath: "$.modelInfo"
     });
 
@@ -114,8 +130,8 @@ export class VideoUploadStateMachine extends Construct {
 
     const checkModelId = new sfn.Choice(this, 'CheckModelId')
       .when(sfn.Condition.or(
-        sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-3-7-sonnet-20250219-v1:0"),
-        sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.deepseek.r1-v1:0")
+        sfn.Condition.stringEquals("$.modelInfo.Payload.model_id", "us.anthropic.claude-3-7-sonnet-20250219-v1:0"),
+        sfn.Condition.stringEquals("$.modelInfo.Payload.model_id", "us.deepseek.r1-v1:0")
       ), startUnifiedReasoning)
       .otherwise(continueVideoUpload);
 
@@ -337,7 +353,7 @@ export class VideoUploadStateMachine extends Construct {
 
     const checkHighlightTranscriptionJobStatus = new sfn.Choice(this, 'CheckHighlightTranscriptionJobStatus');
 
-    const sharedUpdateDDB1 = updateDDB(1);
+    const sharedUpdateDB1 = updateDB(1);
 
     // Definition body
     const definitionBody = prepareParameters
@@ -350,7 +366,7 @@ export class VideoUploadStateMachine extends Construct {
           .next(waitForTranscriptionJob)
           .next(getTranscriptionJobStatus)
           .next(checkTranscriptionJobStatus
-            .when(sfn.Condition.stringEquals("$.jobStatus.TranscriptionJob.TranscriptionJobStatus", "COMPLETED"), sharedUpdateDDB1)
+            .when(sfn.Condition.stringEquals("$.jobStatus.TranscriptionJob.TranscriptionJobStatus", "COMPLETED"), sharedUpdateDB1)
             .when(sfn.Condition.stringEquals("$.jobStatus.TranscriptionJob.TranscriptionJobStatus", "FAILED"),
                 new sfn.Fail(this, 'TranscriptionJobFailed', {
                   cause: "Transcription job failed",
@@ -362,13 +378,13 @@ export class VideoUploadStateMachine extends Construct {
           , {resultPath: sfn.JsonPath.DISCARD}
         )
       )
-      .next(sharedUpdateDDB1)
+      .next(sharedUpdateDB1)
       .next(updateEvent(1))
       .next(extractTopicsTask)
       .next(processTopicsMap
         .itemProcessor(processTopicTask)
       )
-      .next(updateDDB(2))
+      .next(updateDB(2))
       .next(updateEvent(2))
       .next(highlightExtractMap
         .itemProcessor(extractTimeframeTask
@@ -404,7 +420,7 @@ export class VideoUploadStateMachine extends Construct {
         }),
         resultPath: "$.shotChangesResult"
       }))
-      .next(updateDDB(3))
+      .next(updateDB(3))
       .next(updateEvent(3))
 
 
@@ -418,11 +434,6 @@ export class VideoUploadStateMachine extends Construct {
             new PolicyStatement({
               actions: ['states:StartExecution'],
               resources: [process.env.UNIFIED_REASONING_STATE_MACHINE!]
-            }),
-            // DynamoDB permissions
-            new PolicyStatement({
-              actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
-              resources: [props.historyTable.tableArn, props.highlightTable.tableArn]
             }),
             // S3 permissions
             new PolicyStatement({

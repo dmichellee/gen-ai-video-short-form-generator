@@ -1,14 +1,17 @@
-import { Code, Function, Runtime } from 'aws-cdk-lib/aws-lambda';
+import { Code, Function, Runtime, LayerVersion } from 'aws-cdk-lib/aws-lambda';
 import { Construct } from 'constructs';
 import { IBucket } from 'aws-cdk-lib/aws-s3';
-import { ITable } from 'aws-cdk-lib/aws-dynamodb';
 import { Duration } from 'aws-cdk-lib/core';
 import { Effect, PolicyStatement } from 'aws-cdk-lib/aws-iam';
+import { IVpc, ISecurityGroup, SubnetSelection } from 'aws-cdk-lib/aws-ec2';
 
 type ExtractTopicsProps = {
   bucket: IBucket,
-  historyTable: ITable,
-  highlightTable: ITable,
+  dbSecretArn: string,
+  dbUtilsLayer: LayerVersion,
+  vpc: IVpc,
+  securityGroups: ISecurityGroup[],
+  vpcSubnets: SubnetSelection,
 };
 
 export class ExtractTopics extends Construct {
@@ -23,17 +26,17 @@ export class ExtractTopics extends Construct {
       handler: 'lambda_function.lambda_handler',
       environment: {
         BUCKET_NAME: props.bucket.bucketName,
-        HISTORY_TABLE_NAME: props.historyTable.tableName,
-        HIGHLIGHT_TABLE_NAME: props.highlightTable.tableName,
-
+        DB_SECRET_ARN: props.dbSecretArn,
       },
       timeout: Duration.seconds(600),
-      memorySize: 512
+      memorySize: 512,
+      layers: [props.dbUtilsLayer],
+      vpc: props.vpc,
+      securityGroups: props.securityGroups,
+      vpcSubnets: props.vpcSubnets,
     });
 
     props.bucket.grantReadWrite(this.handler);
-    props.historyTable.grantReadWriteData(this.handler);
-    props.highlightTable.grantReadWriteData(this.handler);
     this.handler.addToRolePolicy(
       new PolicyStatement({
         effect: Effect.ALLOW,
@@ -42,7 +45,14 @@ export class ExtractTopics extends Construct {
           "bedrock:InvokeModel",
         ],
       })
-    )
+    );
+    this.handler.addToRolePolicy(
+      new PolicyStatement({
+        effect: Effect.ALLOW,
+        actions: ['secretsmanager:GetSecretValue'],
+        resources: [props.dbSecretArn],
+      })
+    );
   
   }
 }

@@ -2,13 +2,16 @@ import { Construct } from 'constructs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import { IBucket } from 'aws-cdk-lib/aws-s3';
-import { ITable } from 'aws-cdk-lib/aws-dynamodb';
 import { Duration } from 'aws-cdk-lib/core';
+import { IVpc, ISecurityGroup, SubnetSelection } from 'aws-cdk-lib/aws-ec2';
 
 type UnifiedReasoningProps = {
   bucket: IBucket;
-  historyTable: ITable;
-  highlightTable: ITable;
+  dbSecretArn: string;
+  dbUtilsLayer: lambda.LayerVersion;
+  vpc: IVpc;
+  securityGroups: ISecurityGroup[];
+  vpcSubnets: SubnetSelection;
 };
 
 export class UnifiedReasoning extends Construct {
@@ -26,15 +29,16 @@ export class UnifiedReasoning extends Construct {
       memorySize: 1024,
       environment: {
         BUCKET_NAME: props.bucket.bucketName,
-        HISTORY_TABLE_NAME: props.historyTable.tableName,
-        HIGHLIGHT_TABLE_NAME: props.highlightTable.tableName
-      }
+        DB_SECRET_ARN: props.dbSecretArn,
+      },
+      layers: [props.dbUtilsLayer],
+      vpc: props.vpc,
+      securityGroups: props.securityGroups,
+      vpcSubnets: props.vpcSubnets,
     });
 
     // Add permissions
     props.bucket.grantReadWrite(this.handler);
-    props.historyTable.grantReadWriteData(this.handler);
-    props.highlightTable.grantReadWriteData(this.handler);
 
     // Add Bedrock permissions
     this.handler.addToRolePolicy(new iam.PolicyStatement({
@@ -45,6 +49,13 @@ export class UnifiedReasoning extends Construct {
         'bedrock:Converse'
       ],
       resources: ['*']
+    }));
+
+    // Add Secrets Manager permissions
+    this.handler.addToRolePolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: ['secretsmanager:GetSecretValue'],
+      resources: [props.dbSecretArn]
     }));
   }
 }

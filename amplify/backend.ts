@@ -2,12 +2,14 @@ import { defineBackend } from '@aws-amplify/backend';
 import { auth } from './auth/resource';
 import { storage } from './storage/resource';
 import { data, generateShortFunction } from './data/resource'
-import { GenerateShortStateMachine, VideoUploadStateMachine, UnifiedReasoningStateMachine } from './custom/resource';
+import { GenerateShortStateMachine, VideoUploadStateMachine, UnifiedReasoningStateMachine, DbUtilsLayer, DbOperations } from './custom/resource';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import { CfnBucket } from 'aws-cdk-lib/aws-s3';
 import { EventBus, CfnRule } from 'aws-cdk-lib/aws-events'
 import { Effect, PolicyDocument, PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { Stack } from 'aws-cdk-lib/core';
+import { Vpc, SecurityGroup, Subnet } from 'aws-cdk-lib/aws-ec2';
+import { terraformConfig } from './terraform-config';
 
 // Define base infrastructure
 const backend = defineBackend({
@@ -36,9 +38,48 @@ new BucketDeployment(Stack.of(s3Bucket), "UploadBackgroundImage", {
   destinationKeyPrefix: "assets"
 });
 
-const highlightTable = backend.data.resources.tables["Highlight"]
-const historyTable = backend.data.resources.tables["History"]
-const galleryTable = backend.data.resources.tables["Gallery"]
+// Reference Terraform-created VPC resources
+const customStack = backend.createStack("CustomResourcesStack");
+
+const vpc = Vpc.fromVpcAttributes(customStack, 'TerraformVpc', {
+  vpcId: terraformConfig.vpcId,
+  availabilityZones: ['us-west-2a', 'us-west-2b'],
+  privateSubnetIds: terraformConfig.privateSubnetIds,
+});
+
+const lambdaSecurityGroup = SecurityGroup.fromSecurityGroupId(
+  customStack,
+  'LambdaSecurityGroup',
+  terraformConfig.lambdaSecurityGroupId
+);
+
+const vpcSubnets = {
+  subnets: terraformConfig.privateSubnetIds.map((subnetId, index) =>
+    Subnet.fromSubnetId(customStack, `PrivateSubnet${index}`, subnetId)
+  ),
+};
+
+// Create shared DB utilities layer
+const dbUtilsLayerConstruct = new DbUtilsLayer(customStack, 'DbUtilsLayer');
+const dbUtilsLayer = dbUtilsLayerConstruct.layer;
+
+// Create DB operations Lambda for Step Functions
+const dbOperationsConstruct = new DbOperations(customStack, 'DbOperations', {
+  dbSecretArn: terraformConfig.dbSecretArn,
+  dbUtilsLayer: dbUtilsLayer,
+  vpc: vpc,
+  securityGroups: [lambdaSecurityGroup],
+  vpcSubnets: vpcSubnets,
+});
+
+// Common database props for constructs
+const dbProps = {
+  dbSecretArn: terraformConfig.dbSecretArn,
+  dbUtilsLayer: dbUtilsLayer,
+  vpc: vpc,
+  securityGroups: [lambdaSecurityGroup],
+  vpcSubnets: vpcSubnets,
+};
 
 // Create EventBridge resources first
 const eventStack = backend.createStack("EventBridgeStack");
@@ -51,8 +92,8 @@ const unifiedReasoningStateMachine = new UnifiedReasoningStateMachine(
   "UnifiedReasoningStateMachine",
   {
     bucket: s3Bucket,
-    historyTable: historyTable,
-    highlightTable: highlightTable
+    ...dbProps,
+    dbOperationsLambda: dbOperationsConstruct.handler,
   }
 );
 
@@ -115,8 +156,8 @@ const videoUploadStateMachine = new VideoUploadStateMachine(
   "VideoUploadStateMachine",
   {
     bucket: s3Bucket,
-    historyTable: historyTable,
-    highlightTable: highlightTable
+    ...dbProps,
+    dbOperationsLambda: dbOperationsConstruct.handler,
   }
 );
 
@@ -170,9 +211,7 @@ const generateShortStateMachine = new GenerateShortStateMachine(
   "GenerateShortStateMachine",
   {
     bucket: s3Bucket,
-    historyTable: historyTable,
-    highlightTable: highlightTable,
-    galleryTable: galleryTable,
+    ...dbProps,
   }
 )
 

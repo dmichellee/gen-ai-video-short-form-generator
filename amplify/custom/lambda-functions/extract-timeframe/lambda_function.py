@@ -5,17 +5,18 @@ import logging
 from datetime import datetime
 import difflib
 
+from db_utils.connection import get_db_connection
+from db_utils.queries import get_highlight, update_highlight
+
 # Set up logging
 logger = logging.getLogger()
 logger.setLevel(logging.DEBUG)  # Set to DEBUG for more detailed logfs
 
 # Initialize AWS clients
 s3 = boto3.client('s3')
-dynamodb = boto3.resource('dynamodb')
 
 # Get environment variables
 BUCKET_NAME = os.environ["BUCKET_NAME"]
-HIGHLIGHT_TABLE_NAME = os.environ["HIGHLIGHT_TABLE_NAME"]
 
 import difflib
 
@@ -189,18 +190,21 @@ def lambda_handler(event, context):
         
         logger.info(f"Processing request for UUID: {uuid}, Index: {index}")
 
-        shorts_table = dynamodb.Table(HIGHLIGHT_TABLE_NAME)
+        conn = get_db_connection()
 
         raw_file_path = f's3://{BUCKET_NAME}/videos/{uuid}/RAW.mp4'
         output_destination = f's3://{BUCKET_NAME}/videos/{uuid}/FHD/{index}-FHD'
 
-        response = shorts_table.get_item(Key={'VideoName': uuid, 'Index': index})
-        item = response.get('Item')
-        if not item:
-            logger.error(f"Item not found in DynamoDB for UUID: {uuid}, Index: {index}")
-            raise ValueError("Item not found in DynamoDB")
+        try:
+            item = get_highlight(conn, uuid, index)
+        finally:
+            conn.close()
 
-        highlight_script = preprocess_highlight_script(item.get("Text", ""))
+        if not item:
+            logger.error(f"Item not found in database for UUID: {uuid}, Index: {index}")
+            raise ValueError("Item not found in database")
+
+        highlight_script = preprocess_highlight_script(item.get("text", ""))
         logger.debug(f"Preprocessed highlight script: {highlight_script}")
 
         json_content = extract_scripts_with_timestamps(uuid)
@@ -235,12 +239,14 @@ def lambda_handler(event, context):
 
         logger.info(f"Formatted timeframes for UUID: {uuid}, Index: {index}: {formatted_timeframes}, Duration: {total_duration}")
 
-        shorts_table.update_item(
-            Key={'VideoName': uuid, 'Index': index},
-            UpdateExpression='SET #dur = :durVal, #tf = :tfVal',
-            ExpressionAttributeNames={'#dur': 'duration', '#tf': 'timeframes'},
-            ExpressionAttributeValues={':durVal': total_duration, ':tfVal': str(formatted_timeframes)}
-        )
+        conn = get_db_connection()
+        try:
+            update_highlight(conn, uuid, index, {
+                'duration': total_duration,
+                'timeframes': str(formatted_timeframes)
+            })
+        finally:
+            conn.close()
 
         logger.info(f"Successfully processed request for UUID: {uuid}, Index: {index}")
 

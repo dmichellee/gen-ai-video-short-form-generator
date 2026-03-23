@@ -5,7 +5,9 @@ import botocore
 import os
 import time
 
-dynamodb = boto3.resource('dynamodb')
+from db_utils.connection import get_db_connection
+from db_utils.queries import get_history, put_highlight
+
 bedrock = boto3.client(
     service_name='bedrock-runtime',
     region_name='us-west-2',
@@ -21,13 +23,16 @@ def lambda_handler(event, context):
     index = event['index']
     script = event['script']
 
-    # Get video parameters from DynamoDB
-    history_table = dynamodb.Table(os.environ["HISTORY_TABLE_NAME"])
-    video_history = history_table.get_item(Key={'id': uuid})
-    theme = video_history['Item'].get('theme', 'general')
-    video_length = video_history['Item'].get('videoLength', 60)
+    # Get video parameters from PostgreSQL
+    conn = get_db_connection()
+    try:
+        video_history = get_history(conn, uuid)
+        theme = video_history.get('theme', 'general')
+        video_length = video_history.get('video_length', 60)
 
-    extracted_highlight = process_topic(topic, topics, script, uuid, modelID, owner, index, theme, video_length)
+        extracted_highlight = process_topic(conn, topic, topics, script, uuid, modelID, owner, index, theme, video_length)
+    finally:
+        conn.close()
 
     return { 
         'statusCode': 200,
@@ -35,25 +40,21 @@ def lambda_handler(event, context):
         'body': json.dumps('Finished Highlight Extraction!')
     }
 
-def process_topic(topic, topics, script, uuid, modelID, owner, index, theme, video_length):
-    shorts = dynamodb.Table(os.environ["HIGHLIGHT_TABLE_NAME"])
-    
+def process_topic(conn, topic, topics, script, uuid, modelID, owner, index, theme, video_length):
     section_text = extract_and_process_section(topic, topics, script, modelID, theme, video_length)
     
     timestamp = datetime.datetime.now(datetime.UTC).isoformat()[:-6]+"Z"
     
-    highlight = {
-        "Text": section_text,
-        "Question": topic,
-        "Index": str(index),
-        "VideoName": uuid,
-        "createdAt": timestamp,
-        "updatedAt": timestamp,
+    highlight_data = {
+        "text": section_text,
+        "question": topic,
+        "index": str(index),
+        "video_name": uuid,
         "owner": owner,
         "duration": video_length
     }
     
-    shorts.put_item(Item=highlight)
+    put_highlight(conn, highlight_data)
     
     payload = {
         "uuid": uuid,
@@ -135,7 +136,6 @@ IMPORTANT:
 - Prioritize content that aligns with the specified theme
 """
 
-    # 메시지 구조 설정
     messages = [
         {
             "role": "user",
@@ -143,10 +143,8 @@ IMPORTANT:
         }
     ]
 
-    # 시스템 프롬프트 설정
     system_prompts = [{"text": f"You are an AI assistant that extracts {theme}-focused sections from video transcripts."}]
 
-    # inference 설정
     inference_config = {
         "temperature": 0,
         "maxTokens": 4096,

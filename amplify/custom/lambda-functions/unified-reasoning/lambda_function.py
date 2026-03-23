@@ -6,9 +6,11 @@ import datetime
 from decimal import Decimal
 from datetime import datetime
 
+from db_utils.connection import get_db_connection
+from db_utils.queries import get_history, put_highlight
+
 # Initialize AWS clients
 s3 = boto3.client('s3')
-dynamodb = boto3.resource('dynamodb')
 bedrock_runtime = boto3.client(
     service_name='bedrock-runtime',
     region_name='us-west-2',
@@ -17,66 +19,62 @@ bedrock_runtime = boto3.client(
 
 def lambda_handler(event, context):
     bucket_name = os.environ["BUCKET_NAME"]
-    history_table_name = os.environ["HISTORY_TABLE_NAME"]
-    highlight_table_name = os.environ["HIGHLIGHT_TABLE_NAME"]
 
     uuid = event['uuid']
     source_file_key = f"videos/{uuid}/Transcript.vtt"  # Try English VTT first
 
-    history = dynamodb.Table(history_table_name)
-    video_history = history.get_item(Key={'id': uuid})
-    modelID = video_history['Item']['modelID']
-    owner = video_history['Item']['owner']
-    theme = video_history['Item'].get('theme', 'general')
-    num_videos = int(video_history['Item'].get('numberOfVideos', 5))
-    video_length = video_history['Item'].get('videoLength', 60)
-    
-    # Try to get VTT file (first try English, then Korean)
-    response = s3.get_object(Bucket=bucket_name, Key=source_file_key)
+    conn = get_db_connection()
+    try:
+        video_history = get_history(conn, uuid)
+        modelID = video_history['model_id']
+        owner = video_history['owner']
+        theme = video_history.get('theme', 'general')
+        num_videos = int(video_history.get('number_of_videos', 5))
+        video_length = video_history.get('video_length', 60)
+        
+        # Try to get VTT file (first try English, then Korean)
+        response = s3.get_object(Bucket=bucket_name, Key=source_file_key)
 
-    vtt_content = response['Body'].read().decode('utf-8')
-    script, vtt_segments = parse_vtt(vtt_content)
+        vtt_content = response['Body'].read().decode('utf-8')
+        script, vtt_segments = parse_vtt(vtt_content)
 
-    # Unified reasoning 수행
-    highlights = unified_reasoning(script, modelID, vtt_segments, theme, num_videos, video_length)
+        highlights = unified_reasoning(script, modelID, vtt_segments, theme, num_videos, video_length)
 
-    # 하이라이트 저장
-    results = []
-    timestamp = datetime.now().isoformat()[:-6]+"Z"
-    shorts = dynamodb.Table(highlight_table_name)
+        results = []
+        timestamp = datetime.now().isoformat()[:-6]+"Z"
 
-    for idx, highlight in enumerate(highlights):
-        # Calculate duration and format timeframes
-        total_duration = Decimal(str(sum(end - start for start, end in highlight['timeframes'])))
-        formatted_timeframes = [
-            {
-                "StartTimecode": convert_seconds_to_timecode(start),
-                "EndTimecode": convert_seconds_to_timecode(end)
+        for idx, highlight in enumerate(highlights):
+            # Calculate duration and format timeframes
+            total_duration = Decimal(str(sum(end - start for start, end in highlight['timeframes'])))
+            formatted_timeframes = [
+                {
+                    "StartTimecode": convert_seconds_to_timecode(start),
+                    "EndTimecode": convert_seconds_to_timecode(end)
+                }
+                for start, end in highlight['timeframes']
+            ]
+
+            # Save highlight
+            highlight_data = {
+                "text": highlight['text'],
+                "question": highlight['title'],
+                "index": str(idx),
+                "video_name": uuid,
+                "owner": owner,
+                "duration": int(total_duration),
+                "timeframes": str(formatted_timeframes),
+                "theme": theme
             }
-            for start, end in highlight['timeframes']
-        ]
+            put_highlight(conn, highlight_data)
 
-        # Save highlight
-        highlight_item = {
-            "Text": highlight['text'],
-            "Question": highlight['title'],
-            "Index": str(idx),
-            "VideoName": uuid,
-            "createdAt": timestamp,
-            "updatedAt": timestamp,
-            "owner": owner,
-            "duration": total_duration,
-            "timeframes": str(formatted_timeframes),
-            "theme": theme
-        }
-        shorts.put_item(Item=highlight_item)
-
-        results.append({
-            'index': str(idx),
-            'title': highlight['title'],
-            'duration': total_duration,
-            'timeframes': formatted_timeframes
-        })
+            results.append({
+                'index': str(idx),
+                'title': highlight['title'],
+                'duration': total_duration,
+                'timeframes': formatted_timeframes
+            })
+    finally:
+        conn.close()
 
     return {
         'statusCode': 200,
@@ -260,7 +258,6 @@ CRITICAL NOTES:
         raise
 
 def parse_vtt(vtt_content):
-    """VTT 파일을 파싱하여 전체 스크립트와 타임스탬프가 있는 세그먼트 목록을 반환합니다."""
     lines = vtt_content.split('\n')
     segments = []
     full_script = []
@@ -271,7 +268,6 @@ def parse_vtt(vtt_content):
         if not line or line == 'WEBVTT':
             continue
             
-        # 타임스탬프 라인 체크 (00:00:00.000 --> 00:00:00.000)
         if ' --> ' in line:
             if current_segment:
                 segments.append(current_segment)
@@ -291,14 +287,11 @@ def parse_vtt(vtt_content):
     return ' '.join(full_script), segments
 
 def convert_timestamp_to_seconds(timestamp):
-    """VTT 타임스탬프를 초 단위로 변환합니다."""
-    # 00:00:00.000 형식의 타임스탬프를 파싱
     h, m, s = timestamp.split(':')
     seconds = float(h) * 3600 + float(m) * 60 + float(s)
     return seconds
 
 def convert_seconds_to_timecode(seconds):
-    """초 단위 시간을 타임코드 형식으로 변환합니다."""
     hours, remainder = divmod(float(seconds), 3600)
     minutes, seconds = divmod(remainder, 60)
     frames = int((seconds - int(seconds)) * 25)  # 25 fps

@@ -1,13 +1,17 @@
-import { Code, Function, Runtime } from 'aws-cdk-lib/aws-lambda';
+import { Code, Function, Runtime, LayerVersion } from 'aws-cdk-lib/aws-lambda';
 import { Construct } from 'constructs';
 import { IBucket } from 'aws-cdk-lib/aws-s3';
-import { ITable } from 'aws-cdk-lib/aws-dynamodb';
 import { Duration } from 'aws-cdk-lib/core';
 import { Effect, PolicyStatement } from 'aws-cdk-lib/aws-iam';
+import { IVpc, ISecurityGroup, SubnetSelection } from 'aws-cdk-lib/aws-ec2';
 
 type ExtractTimeframeProps = {
   bucket: IBucket,
-  highlightTable: ITable,
+  dbSecretArn: string,
+  dbUtilsLayer: LayerVersion,
+  vpc: IVpc,
+  securityGroups: ISecurityGroup[],
+  vpcSubnets: SubnetSelection,
 };
 
 export class ExtractTimeframe extends Construct {
@@ -22,13 +26,16 @@ export class ExtractTimeframe extends Construct {
       handler: 'lambda_function.lambda_handler',
       environment: {
         BUCKET_NAME: props.bucket.bucketName,
-        HIGHLIGHT_TABLE_NAME: props.highlightTable.tableName,
+        DB_SECRET_ARN: props.dbSecretArn,
       },
       timeout: Duration.seconds(600),
+      layers: [props.dbUtilsLayer],
+      vpc: props.vpc,
+      securityGroups: props.securityGroups,
+      vpcSubnets: props.vpcSubnets,
     });
 
     props.bucket.grantReadWrite(this.handler);
-    props.highlightTable.grantReadWriteData(this.handler);
     this.handler.addToRolePolicy(
       new PolicyStatement({
         effect: Effect.ALLOW,
@@ -37,7 +44,14 @@ export class ExtractTimeframe extends Construct {
           "mediaconvert:*",
         ],
       })
-    )
+    );
+    this.handler.addToRolePolicy(
+      new PolicyStatement({
+        effect: Effect.ALLOW,
+        actions: ['secretsmanager:GetSecretValue'],
+        resources: [props.dbSecretArn],
+      })
+    );
   
   }
 }
