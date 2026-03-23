@@ -183,7 +183,7 @@ CRITICAL NOTES:
     system_prompts = [{"text": f"You are an AI assistant that extracts {theme}-focused segments from video transcripts for short-form content."}]
 
     try:
-        if modelID in ['us.anthropic.claude-3-7-sonnet-20250219-v1:0', 'us.anthropic.claude-sonnet-4-6', 'us.anthropic.claude-opus-4-6-v1']:
+        if modelID in ['us.anthropic.claude-3-7-sonnet-20250219-v1:0', 'us.anthropic.claude-sonnet-4-6', 'us.anthropic.claude-opus-4-6-v1', 'us.anthropic.claude-opus-4-5-20251101-v1:0', 'us.anthropic.claude-sonnet-4-5-20250929-v1:0']:
             config = {
                 "max_tokens": 64000,
                 "thinking": {

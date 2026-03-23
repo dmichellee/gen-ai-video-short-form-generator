@@ -116,6 +116,8 @@ export class VideoUploadStateMachine extends Construct {
       .when(sfn.Condition.or(
         sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-opus-4-6-v1"),
         sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-sonnet-4-6"),
+        sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-opus-4-5-20251101-v1:0"),
+        sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
         sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-3-7-sonnet-20250219-v1:0"),
         sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.deepseek.r1-v1:0")
       ), startUnifiedReasoning)
