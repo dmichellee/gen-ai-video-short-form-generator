@@ -1,0 +1,22 @@
+{
+  "project_type": "TypeScript/React frontend with AWS Amplify backend (Lambda functions in Python, Step Functions in TypeScript CDK)",
+  "language": "TypeScript (frontend, CDK infra) and Python (Lambda functions)",
+  "build_system": "npm with Vite for frontend; AWS CDK for backend infrastructure",
+  "test_framework": "No test files found; validation via TypeScript compilation and build",
+  "build_command": "cd /projects/sandbox/gen-ai-video-short-form-generator && npm install && npx tsc --noEmit",
+  "test_command": "cd /projects/sandbox/gen-ai-video-short-form-generator && npx tsc --noEmit",
+  "verification_instructions": "1. Run npm install 2. Run npx tsc --noEmit to confirm TypeScript compiles 3. Run python -c 'import ast; ast.parse(open(\"amplify/custom/lambda-functions/unified-reasoning/lambda_function.py\").read())' to verify Python syntax",
+  "snapshot_or_generated_files": null,
+  "setup_instructions": "cd /projects/sandbox/gen-ai-video-short-form-generator && npm install",
+  "environment_constraints": "OPEN_INTERNET network mode. No AWS credentials for actual deployment. Validation is via TypeScript compilation and Python AST parsing.",
+  "contribution_requirements": "Work against latest source on main branch. Focus on specific changes. Ensure local tests pass.",
+  "key_patterns": "Models are defined in src/data/modelList.tsx as an array of ModelOption objects. The VideoUploadStateMachine.ts routes models that support extended thinking (Claude 3.7 Sonnet, DeepSeek R1) to UnifiedReasoningStateMachine; others go through the standard ExtractTopics flow. The unified-reasoning Lambda has model-specific branching: Claude 3.7 uses thinking config with budgetTokens, DeepSeek R1 uses standard converse with temperature=0. Claude 4 models support extended thinking like Claude 3.7.",
+  "relevant_files": [
+    "src/data/modelList.tsx",
+    "src/pages/VideoUploadComponent.tsx",
+    "amplify/custom/step-functions/VideoUploadStateMachine.ts",
+    "amplify/custom/lambda-functions/unified-reasoning/lambda_function.py",
+    "amplify/custom/lambda-functions/process-topics-bedrock/lambda_function.py"
+  ],
+  "directory_structure": "src/ - React frontend (pages, data, apis); amplify/ - backend (custom/step-functions for CDK state machines, custom/lambda-functions for Python Lambdas, custom/UnifiedReasoning for Lambda CDK resource)"
+}
