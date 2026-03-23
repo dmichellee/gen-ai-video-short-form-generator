@@ -2,7 +2,7 @@
   "id": "FEAT-001",
   "type": "fix",
   "description": "Replace incorrect Claude 4 model IDs with correct Claude 4.6 (and add Claude 4.5) models across all 4 files. The previous PR added wrong model IDs (us.anthropic.claude-4-opus-20250514-v1:0 and us.anthropic.claude-4-sonnet-20250514-v1:0) that do not exist on AWS Bedrock. Replace them with the correct latest Claude 4.6 models, and add Claude 4.5 models (Sonnet, Opus, Haiku) since they are newer than the existing 3.x models.",
-  "status": "in_progress",
+  "status": "completed",
   "steps": [
     "Step 1 - Update src/data/modelList.tsx: Remove the two incorrect Claude 4 entries (Claude 4 Opus with us.anthropic.claude-4-opus-20250514-v1:0 and Claude 4 Sonnet with us.anthropic.claude-4-sonnet-20250514-v1:0). Add the following new entries in order (newest first, before Claude 3.7 Sonnet): (a) Claude Opus 4.6 with modelId 'us.anthropic.claude-opus-4-6-v1', provider 'Anthropic', logo 'logos/anthropic-logo.png'. (b) Claude Sonnet 4.6 with modelId 'us.anthropic.claude-sonnet-4-6', provider 'Anthropic', logo 'logos/anthropic-logo.png'. (c) Claude Opus 4.5 with modelId 'us.anthropic.claude-opus-4-5-20251101-v1:0', provider 'Anthropic', logo 'logos/anthropic-logo.png'. (d) Claude Sonnet 4.5 with modelId 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', provider 'Anthropic', logo 'logos/anthropic-logo.png'. (e) Claude Haiku 4.5 with modelId 'us.anthropic.claude-haiku-4-5-20251001-v1:0', provider 'Anthropic', logo 'logos/anthropic-logo.png'.",
     "Step 2 - Update src/pages/VideoUploadComponent.tsx: Change the default selectedModel from Claude 4 Sonnet (us.anthropic.claude-4-sonnet-20250514-v1:0) to Claude Sonnet 4.6 (us.anthropic.claude-sonnet-4-6). Update the label to 'Claude Sonnet 4.6'.",
@@ -25,5 +25,5 @@
     "Run `grep -rn 'claude-opus-4-5\\|claude-sonnet-4-5\\|claude-haiku-4-5' src/data/modelList.tsx` and confirm 4.5 models are present"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "The previous agent had already replaced the two wrong Claude 4 model IDs (claude-4-opus-20250514-v1:0 and claude-4-sonnet-20250514-v1:0) with the Claude 4.6 IDs and Haiku 4.5. This feature added the missing Claude Opus 4.5 and Claude Sonnet 4.5 models to modelList.tsx, VideoUploadStateMachine.ts, and lambda_function.py. VideoUploadComponent.tsx was already correct (default set to Claude Sonnet 4.6)."
 }
