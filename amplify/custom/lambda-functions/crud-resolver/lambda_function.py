@@ -29,9 +29,10 @@ def lambda_handler(event, context):
 def route(field_name, args, owner, conn):
     # History operations
     if field_name == 'listHistories':
-        return list_histories(conn, owner)
+        rows = list_histories(conn, owner)
+        return [serialize_row(r, 'history') for r in rows]
     elif field_name == 'getHistory':
-        return get_history(conn, args['id'])
+        return serialize_row(get_history(conn, args['id']), 'history')
     elif field_name == 'createHistory':
         data = {
             'video_name': args['videoName'],
@@ -43,74 +44,89 @@ def route(field_name, args, owner, conn):
             'video_length': args.get('videoLength', 60),
             'owner': owner,
         }
-        return create_history(conn, data)
+        return serialize_row(create_history(conn, data), 'history')
     elif field_name == 'updateHistoryStage':
         update_history_stage(conn, args['id'], args['stage'])
-        return get_history(conn, args['id'])
+        return serialize_row(get_history(conn, args['id']), 'history')
     elif field_name == 'deleteHistory':
-        return delete_history(conn, args['id'])
+        return serialize_row(delete_history(conn, args['id']), 'history')
 
     # Highlight operations
     elif field_name == 'listHighlights':
-        return list_highlights(conn, args['VideoName'])
+        rows = list_highlights(conn, args['VideoName'])
+        return [serialize_row(r, 'highlight') for r in rows]
     elif field_name == 'getHighlight':
-        return get_highlight(conn, args['VideoName'], args['Index'])
+        return serialize_row(get_highlight(conn, args['VideoName'], args['Index']), 'highlight')
     elif field_name == 'updateHighlight':
         update_highlight(conn, args['VideoName'], args['Index'], {'question': args['Question']})
-        return get_highlight(conn, args['VideoName'], args['Index'])
+        return serialize_row(get_highlight(conn, args['VideoName'], args['Index']), 'highlight')
 
     # Gallery operations
     elif field_name == 'listGalleries':
         limit = args.get('limit', 3)
         offset = args.get('offset', 0)
-        items = list_galleries(conn, args.get('type', 'gallery'), limit + 1, offset)
-        has_more = len(items) > limit
+        rows = list_galleries(conn, args.get('type', 'gallery'), limit + 1, offset)
+        has_more = len(rows) > limit
         if has_more:
-            items = items[:limit]
-        return {'items': items, 'hasMore': has_more}
+            rows = rows[:limit]
+        return {
+            'items': [serialize_row(r, 'gallery') for r in rows],
+            'hasMore': has_more,
+        }
     elif field_name == 'deleteGallery':
-        return delete_gallery(conn, args['id'])
+        return serialize_row(delete_gallery(conn, args['id']), 'gallery')
 
     return None
 
 
 def serialize_result(result):
-    """Convert PostgreSQL result types for JSON/AppSync compatibility."""
-    if result is None:
-        return None
-    if isinstance(result, list):
-        return [serialize_row(r) for r in result]
-    if isinstance(result, dict):
-        if 'items' in result and 'hasMore' in result:
-            return {
-                'items': [serialize_row(r) for r in result['items']],
-                'hasMore': result['hasMore'],
-            }
-        return serialize_row(result)
+    """Pass through - serialization is now done in route()."""
     return result
 
 
-def serialize_row(row):
+def serialize_row(row, model_type='history'):
     """Convert a single database row dict to JSON-serializable form.
 
-    Also maps snake_case DB column names to the camelCase field names
-    expected by the AppSync schema.
+    Maps snake_case DB column names to the field names expected by the
+    AppSync schema, which differ between History, Highlight, and Gallery.
     """
     if row is None:
         return None
 
-    # Map DB snake_case columns to AppSync camelCase fields
-    key_map = {
+    # Common mappings shared across models
+    common_map = {
+        'created_at': 'createdAt',
+        'updated_at': 'updatedAt',
+    }
+
+    # Model-specific mappings
+    history_map = {
+        **common_map,
         'video_name': 'videoName',
         'model_id': 'modelID',
         'number_of_videos': 'numberOfVideos',
         'video_length': 'videoLength',
-        'created_at': 'createdAt',
-        'updated_at': 'updatedAt',
+    }
+
+    highlight_map = {
+        **common_map,
+        'video_name': 'VideoName',
+        'index': 'Index',
+        'question': 'Question',
+        'text': 'Text',
+    }
+
+    gallery_map = {
+        **common_map,
         'history_id': 'historyId',
         'highlight_id': 'highlightId',
-        'has_more': 'hasMore',
     }
+
+    key_map = {
+        'history': history_map,
+        'highlight': highlight_map,
+        'gallery': gallery_map,
+    }.get(model_type, common_map)
 
     result = {}
     for k, v in row.items():
