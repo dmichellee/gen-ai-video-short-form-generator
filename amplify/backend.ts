@@ -1,8 +1,8 @@
 import { defineBackend } from '@aws-amplify/backend';
 import { auth } from './auth/resource';
 import { storage } from './storage/resource';
-import { data, generateShortFunction } from './data/resource'
-import { GenerateShortStateMachine, VideoUploadStateMachine, UnifiedReasoningStateMachine, DbUtilsLayer, DbOperations } from './custom/resource';
+import { data, generateShortFunction, crudResolverFunction } from './data/resource'
+import { GenerateShortStateMachine, VideoUploadStateMachine, UnifiedReasoningStateMachine, DbUtilsLayer, DbOperations, CrudResolver } from './custom/resource';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import { CfnBucket } from 'aws-cdk-lib/aws-s3';
 import { EventBus, CfnRule } from 'aws-cdk-lib/aws-events'
@@ -17,6 +17,7 @@ const backend = defineBackend({
   storage,
   data,
   generateShortFunction,
+  crudResolverFunction,
 });
 
 // Configure base resources
@@ -65,6 +66,15 @@ const dbUtilsLayer = dbUtilsLayerConstruct.layer;
 
 // Create DB operations Lambda for Step Functions
 const dbOperationsConstruct = new DbOperations(customStack, 'DbOperations', {
+  dbSecretArn: terraformConfig.dbSecretArn,
+  dbUtilsLayer: dbUtilsLayer,
+  vpc: vpc,
+  securityGroups: [lambdaSecurityGroup],
+  vpcSubnets: vpcSubnets,
+});
+
+// Create CRUD resolver Lambda for AppSync custom operations
+const crudResolverConstruct = new CrudResolver(customStack, 'CrudResolver', {
   dbSecretArn: terraformConfig.dbSecretArn,
   dbUtilsLayer: dbUtilsLayer,
   vpc: vpc,
@@ -231,3 +241,20 @@ generateShortFunc.cfnResources.cfnFunction.environment = {
     BUCKET_NAME: s3Bucket.bucketName,
   }
 }
+
+// Wire the CRUD resolver proxy function to invoke the actual Python Lambda
+const crudResolverFunc = backend.crudResolverFunction.resources;
+
+crudResolverFunc.lambda.addToRolePolicy(
+  new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["lambda:InvokeFunction"],
+    resources: [crudResolverConstruct.handler.functionArn],
+  })
+);
+
+crudResolverFunc.cfnResources.cfnFunction.environment = {
+  variables: {
+    CRUD_RESOLVER_FUNCTION_NAME: crudResolverConstruct.handler.functionName,
+  }
+};

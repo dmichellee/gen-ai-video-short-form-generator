@@ -3,37 +3,32 @@ import type { Schema } from '../../amplify/data/resource';
 
 export const client = generateClient<Schema>({authMode: 'userPool'});
 
-export type Gallery = Schema["Gallery"]["type"];
-
-
-export const fetchGallery = async (token?: string|null) => {
-  const { data: galleries, nextToken } = await client.models.Gallery.listGalleryByTypeAndCreatedAt(
-    {
-      type: 'gallery',
-    },
-    {
-      sortDirection: "DESC",
-      nextToken: token,
-      limit: 3,
-    }
-);
-
-  var hasMorePage = false;
-
-  if (nextToken) {
-    hasMorePage = true;
-  }
-
-  return {
-    nextToken: nextToken,
-    hasMorePage: hasMorePage,
-    galleries: galleries
-  }
+export type Gallery = {
+  id: string;
+  historyId: string;
+  highlightId: string;
+  location: string;
+  question?: string | null;
+  text?: string | null;
+  type?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 };
 
+export const fetchGallery = async (offset: number = 0, limit: number = 3) => {
+  const { data: result } = await client.queries.listGalleries({
+    type: 'gallery',
+    limit,
+    offset,
+  });
 
-export const deleteGallery = async (id:string) => {
-  const { data: Gallery } = await client.models.Gallery.delete({id});
+  return {
+    hasMorePage: result?.hasMore ?? false,
+    galleries: (result?.items ?? []) as unknown as Gallery[],
+  };
+};
 
-  return Gallery;
+export const deleteGallery = async (id: string) => {
+  const { data: gallery } = await client.mutations.deleteGallery({id});
+  return gallery as unknown as Gallery | null;
 }

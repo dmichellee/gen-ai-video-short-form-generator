@@ -1,7 +1,6 @@
 import { Box, SpaceBetween, TextFilter, Header, Cards, Button, Modal, Container, Spinner } from '@cloudscape-design/components';
-import { Pagination } from '@aws-amplify/ui-react';
 import React, { useEffect, useState } from 'react';
-import { type Gallery, fetchGallery, deleteGallery, client } from '../apis/gallery';
+import { type Gallery, fetchGallery, deleteGallery } from '../apis/gallery';
 import { getUrl } from 'aws-amplify/storage';
 import { useNavigate } from 'react-router-dom';
 
@@ -9,50 +8,29 @@ interface ShortsGalleryProps {
   // Define any props the component expects here
 }
 
+const PAGE_SIZE = 3;
+
 const ShortsGallery: React.FC<ShortsGalleryProps> = () => {
   const [galleryItems, setGalleryItems] = useState<Gallery[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
-  const [videoNames, setVideoNames] = useState<Record<string, string>>({});
   const [selectedItems, setSelectedItems] = useState<Gallery[]>([]);
   const [deleteModalVisible, setDeleteModalVisible] = useState<boolean>(false);
   const [filterText, setFilterText] = useState<string>('');
   
-  const [pageTokens, setPageTokens] = React.useState<(null|string|undefined)[]>([null]);
   const [currentPageIndex, setCurrentPageIndex] = React.useState(1);
   const [hasMorePages, setHasMorePages] = React.useState(true);
   
   const navigate = useNavigate();
 
-  const loadPage = async (pageToken: string | null | undefined, isInitialLoad: boolean = false) => {
+  const loadPage = async (pageIndex: number) => {
     setLoading(true);
     try {
-      const { galleries, nextToken } = await fetchGallery(pageToken);
+      const offset = (pageIndex - 1) * PAGE_SIZE;
+      const { galleries, hasMorePage } = await fetchGallery(offset, PAGE_SIZE);
       
-      if (!nextToken) {
-        setHasMorePages(false);
-      } else {
-        setHasMorePages(true);
-      }
-
-      if (isInitialLoad) {
-        setPageTokens([null, nextToken]);
-      }
-
-      const names: Record<string, string> = {};
-      for (const item of galleries) {
-        try {
-          const history = await item.history();
-          if (history.data?.videoName) {
-            names[item.id] = history.data.videoName;
-          }
-        } catch (err) {
-          console.error(`Error loading video name for ${item.id}:`, err);
-        }
-      }
-
+      setHasMorePages(hasMorePage);
       setGalleryItems(galleries);
-      setVideoNames(names);
     } catch (error) {
       console.error('Error loading gallery:', error);
     } finally {
@@ -61,51 +39,19 @@ const ShortsGallery: React.FC<ShortsGalleryProps> = () => {
   };
 
   const handleNextPage = async () => {
-    if (hasMorePages && currentPageIndex === pageTokens.length) {
-      const currentPageToken = pageTokens[pageTokens.length - 1];
-      const { galleries, nextToken } = await fetchGallery(currentPageToken);
-      
-      if (!nextToken) {
-        setHasMorePages(false);
-      }
-      
-      setPageTokens([...pageTokens, nextToken]);
-      setGalleryItems(galleries);
-      
-      const names: Record<string, string> = {};
-      for (const item of galleries) {
-        try {
-          const history = await item.history();
-          if (history.data?.videoName) {
-            names[item.id] = history.data.videoName;
-          }
-        } catch (err) {
-          console.error(`Error loading video name for ${item.id}:`, err);
-        }
-      }
-      setVideoNames(names);
-    }
-    setCurrentPageIndex(currentPageIndex + 1);
+    const nextPage = currentPageIndex + 1;
+    setCurrentPageIndex(nextPage);
+    await loadPage(nextPage);
   };
 
   const handlePreviousPage = async () => {
-    const prevPageToken = pageTokens[currentPageIndex - 2];
-    await loadPage(prevPageToken);
-    setCurrentPageIndex(currentPageIndex - 1);
+    const prevPage = currentPageIndex - 1;
+    setCurrentPageIndex(prevPage);
+    await loadPage(prevPage);
   };
 
   useEffect(() => {
-    loadPage(null, true);
-
-    const sub = client.models.Gallery.observeQuery().subscribe({
-      next: () => {
-        setPageTokens([null]);
-        setCurrentPageIndex(1);
-        setHasMorePages(true);
-        loadPage(null, true);
-      }
-    })
-    return () => sub.unsubscribe();
+    loadPage(1);
   }, []);
 
   // Fetch thumbnails for gallery items
@@ -145,10 +91,10 @@ const ShortsGallery: React.FC<ShortsGalleryProps> = () => {
         await deleteGallery(item.id);
       }
       
-      // Update gallery items after deletion
-      setGalleryItems(galleryItems.filter(item => !selectedItems.includes(item)));
+      // Reload current page after deletion
       setSelectedItems([]);
       setDeleteModalVisible(false);
+      await loadPage(currentPageIndex);
     } catch (error) {
       console.error('Error deleting gallery items:', error);
     }
@@ -238,11 +184,6 @@ const ShortsGallery: React.FC<ShortsGalleryProps> = () => {
                     )
                   },
                   {
-                    id: "video",
-                    header: "Video",
-                    content: item => videoNames[item.id] || "Loading..."
-                  },
-                  {
                     id: "created",
                     header: "Created",
                     content: item => item.createdAt ? new Date(item.createdAt).toLocaleString() : "Unknown"
@@ -273,20 +214,21 @@ const ShortsGallery: React.FC<ShortsGalleryProps> = () => {
           {/* Pagination */}
           {filteredItems.length > 0 && (
             <Box textAlign="center">
-              <Pagination
-                currentPage={currentPageIndex}
-                totalPages={pageTokens.length}
-                hasMorePages={hasMorePages}
-                onNext={handleNextPage}
-              onPrevious={handlePreviousPage}
-              onChange={async (pageIndex) => {
-                if (pageIndex) {
-                  const targetPageToken = pageTokens[pageIndex - 1];
-                  await loadPage(targetPageToken);
-                  setCurrentPageIndex(pageIndex);
-                }
-              }}
-              />
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button
+                  disabled={currentPageIndex <= 1}
+                  onClick={handlePreviousPage}
+                >
+                  Previous
+                </Button>
+                <Box>Page {currentPageIndex}</Box>
+                <Button
+                  disabled={!hasMorePages}
+                  onClick={handleNextPage}
+                >
+                  Next
+                </Button>
+              </SpaceBetween>
             </Box>
           )}
         </SpaceBetween>

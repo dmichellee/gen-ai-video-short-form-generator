@@ -10,3 +10,4 @@ export { UnifiedReasoningStateMachine } from './step-functions/UnifiedReasoningS
 export { UnifiedReasoning } from './UnifiedReasoning/resource';
 export { DbUtilsLayer } from './DbUtilsLayer/resource';
 export { DbOperations } from './DbOperations/resource';
+export { CrudResolver } from './CrudResolver/resource';
