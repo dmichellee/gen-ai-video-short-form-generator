@@ -1,0 +1,27 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Add Claude 4 Opus and Claude 4 Sonnet models to the Bedrock model list and update all backend routing and Lambda handling to support them as extended-thinking models.",
+  "status": "in_progress",
+  "steps": [
+    "STEP 1 - Add models to frontend model list: In src/data/modelList.tsx, add two new entries to the modelOptions array (insert them at the top of the Claude section, before Claude 3.7 Sonnet): (1) Claude 4 Opus with name='Claude 4 Opus', logo='logos/anthropic-logo.png', modelId='us.anthropic.claude-4-opus-20250514-v1:0', provider='Anthropic'; (2) Claude 4 Sonnet with name='Claude 4 Sonnet', logo='logos/anthropic-logo.png', modelId='us.anthropic.claude-4-sonnet-20250514-v1:0', provider='Anthropic'.",
+    "STEP 2 - Update default model in VideoUploadComponent: In src/pages/VideoUploadComponent.tsx lines 19-22, change the default selectedModel to Claude 4 Sonnet: label='Claude 4 Sonnet', value='us.anthropic.claude-4-sonnet-20250514-v1:0'.",
+    "STEP 3 - Update Step Functions model routing: In amplify/custom/step-functions/VideoUploadStateMachine.ts lines 115-119, add two new sfn.Condition.stringEquals conditions to the sfn.Condition.or(...) block for the Claude 4 model IDs: 'us.anthropic.claude-4-opus-20250514-v1:0' and 'us.anthropic.claude-4-sonnet-20250514-v1:0'. This routes them to the UnifiedReasoningStateMachine (extended thinking path).",
+    "STEP 4 - Update unified-reasoning Lambda for Claude 4 models: In amplify/custom/lambda-functions/unified-reasoning/lambda_function.py line 186, change the single model ID check to handle all Claude 4+ models that support extended thinking. Change 'if modelID == \"us.anthropic.claude-3-7-sonnet-20250219-v1:0\":' to 'if modelID in [\"us.anthropic.claude-3-7-sonnet-20250219-v1:0\", \"us.anthropic.claude-4-sonnet-20250514-v1:0\", \"us.anthropic.claude-4-opus-20250514-v1:0\"]:'. This ensures Claude 4 models use the same thinking/budgetTokens configuration as Claude 3.7 Sonnet."
+  ],
+  "acceptance_criteria": [
+    "src/data/modelList.tsx contains both new Claude 4 model entries with correct model IDs",
+    "src/pages/VideoUploadComponent.tsx default model is Claude 4 Sonnet",
+    "VideoUploadStateMachine.ts routes Claude 4 Opus and Claude 4 Sonnet to the unified reasoning path",
+    "unified-reasoning lambda_function.py handles Claude 4 Opus and Claude 4 Sonnet with the extended thinking config (same as Claude 3.7 Sonnet)",
+    "TypeScript compilation (npx tsc --noEmit) passes",
+    "Python AST parsing of the modified Lambda file succeeds"
+  ],
+  "verification": [
+    "cd /projects/sandbox/gen-ai-video-short-form-generator && npx tsc --noEmit",
+    "cd /projects/sandbox/gen-ai-video-short-form-generator && python3 -c \"import ast; ast.parse(open('amplify/custom/lambda-functions/unified-reasoning/lambda_function.py').read()); print('Python syntax OK')\"",
+    "grep -n 'claude-4' src/data/modelList.tsx amplify/custom/step-functions/VideoUploadStateMachine.ts amplify/custom/lambda-functions/unified-reasoning/lambda_function.py"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}
