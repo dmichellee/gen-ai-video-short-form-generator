@@ -114,6 +114,8 @@ export class VideoUploadStateMachine extends Construct {
 
     const checkModelId = new sfn.Choice(this, 'CheckModelId')
       .when(sfn.Condition.or(
+        sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-4-opus-20250514-v1:0"),
+        sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-4-sonnet-20250514-v1:0"),
         sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.anthropic.claude-3-7-sonnet-20250219-v1:0"),
         sfn.Condition.stringEquals("$.modelInfo.Item.modelID.S", "us.deepseek.r1-v1:0")
       ), startUnifiedReasoning)

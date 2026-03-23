@@ -23,6 +23,18 @@ export const modelOptions: ModelOption[] = [
     provider: "Amazon"
   },
   {
+    name: "Claude 4 Opus",
+    logo: "logos/anthropic-logo.png",
+    modelId: "us.anthropic.claude-4-opus-20250514-v1:0",
+    provider: "Anthropic"
+  },
+  {
+    name: "Claude 4 Sonnet",
+    logo: "logos/anthropic-logo.png",
+    modelId: "us.anthropic.claude-4-sonnet-20250514-v1:0",
+    provider: "Anthropic"
+  },
+  {
     name: "Claude 3.7 Sonnet",
     logo: "logos/anthropic-logo.png",
     modelId: "us.anthropic.claude-3-7-sonnet-20250219-v1:0",

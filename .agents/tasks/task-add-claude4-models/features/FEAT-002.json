@@ -2,7 +2,7 @@
   "id": "FEAT-002",
   "type": "feat",
   "description": "Add Claude 4 Opus and Claude 4 Sonnet models to the Bedrock model list and update all backend routing and Lambda handling to support them as extended-thinking models.",
-  "status": "pending",
+  "status": "in_progress",
   "steps": [
     "STEP 1 - Add models to frontend model list: In src/data/modelList.tsx, add two new entries to the modelOptions array (insert them at the top of the Claude section, before Claude 3.7 Sonnet): (1) Claude 4 Opus with name='Claude 4 Opus', logo='logos/anthropic-logo.png', modelId='us.anthropic.claude-4-opus-20250514-v1:0', provider='Anthropic'; (2) Claude 4 Sonnet with name='Claude 4 Sonnet', logo='logos/anthropic-logo.png', modelId='us.anthropic.claude-4-sonnet-20250514-v1:0', provider='Anthropic'.",
     "STEP 2 - Update default model in VideoUploadComponent: In src/pages/VideoUploadComponent.tsx lines 19-22, change the default selectedModel to Claude 4 Sonnet: label='Claude 4 Sonnet', value='us.anthropic.claude-4-sonnet-20250514-v1:0'.",
