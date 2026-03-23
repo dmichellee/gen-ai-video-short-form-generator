@@ -3,15 +3,20 @@ import * as sfn from 'aws-cdk-lib/aws-stepfunctions'
 import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks'
 import { Construct } from 'constructs';
 import { Duration } from 'aws-cdk-lib/core';
-import { ITable } from 'aws-cdk-lib/aws-dynamodb';
 import { Role, ServicePrincipal, PolicyDocument, PolicyStatement } from 'aws-cdk-lib/aws-iam'
+import { Function as LambdaFunction, LayerVersion } from 'aws-cdk-lib/aws-lambda';
+import { IVpc, ISecurityGroup, SubnetSelection } from 'aws-cdk-lib/aws-ec2';
 
 import { UnifiedReasoning } from '../resource';
 
 type UnifiedReasoningStateMachineProps = {
   bucket: IBucket,
-  historyTable: ITable,
-  highlightTable: ITable
+  dbSecretArn: string,
+  dbUtilsLayer: LayerVersion,
+  vpc: IVpc,
+  securityGroups: ISecurityGroup[],
+  vpcSubnets: SubnetSelection,
+  dbOperationsLambda: LambdaFunction,
 };
 
 export class UnifiedReasoningStateMachine extends Construct {
@@ -34,18 +39,23 @@ export class UnifiedReasoningStateMachine extends Construct {
     // Lambda functions
     const unifiedReasoning = new UnifiedReasoning(this, "UnifiedReasoningFunc", {
       bucket: props.bucket,
-      highlightTable: props.highlightTable,
-      historyTable: props.historyTable
+      dbSecretArn: props.dbSecretArn,
+      dbUtilsLayer: props.dbUtilsLayer,
+      vpc: props.vpc,
+      securityGroups: props.securityGroups,
+      vpcSubnets: props.vpcSubnets,
     });
 
     // Helper functions
-    const updateDDB = (stage: number) => {
-      return new tasks.DynamoUpdateItem(this, `UpdateDDBStage${stage}`, {
-        table: props.historyTable,
-        key: { id: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt("$.uuid")) },
-        updateExpression: "SET stage = :val",
-        expressionAttributeValues: { ":val": tasks.DynamoAttributeValue.fromNumber(stage) },
-        resultPath: sfn.JsonPath.DISCARD 
+    const updateDB = (stage: number) => {
+      return new tasks.LambdaInvoke(this, `UpdateDBStage${stage}`, {
+        lambdaFunction: props.dbOperationsLambda,
+        payload: sfn.TaskInput.fromObject({
+          operation: 'update_stage',
+          historyId: sfn.JsonPath.stringAt("$.uuid"),
+          stage: stage
+        }),
+        resultPath: sfn.JsonPath.DISCARD
       });
     };
 
@@ -261,7 +271,7 @@ export class UnifiedReasoningStateMachine extends Construct {
 
     const checkHighlightTranscriptionJobStatus = new sfn.Choice(this, 'CheckHighlightTranscriptionJobStatus');
 
-    const sharedUpdateDDB1 = updateDDB(1);
+    const sharedUpdateDB1 = updateDB(1);
 
     // Definition body
     const definitionBody = prepareParameters
@@ -270,7 +280,7 @@ export class UnifiedReasoningStateMachine extends Construct {
           .next(waitForTranscriptionJob)
           .next(getTranscriptionJobStatus)
           .next(checkTranscriptionJobStatus
-            .when(sfn.Condition.stringEquals("$.jobStatus.TranscriptionJob.TranscriptionJobStatus", "COMPLETED"), sharedUpdateDDB1)
+            .when(sfn.Condition.stringEquals("$.jobStatus.TranscriptionJob.TranscriptionJobStatus", "COMPLETED"), sharedUpdateDB1)
             .when(sfn.Condition.stringEquals("$.jobStatus.TranscriptionJob.TranscriptionJobStatus", "FAILED"),
                 new sfn.Fail(this, 'TranscriptionJobFailed', {
                   cause: "Transcription job failed",
@@ -284,10 +294,10 @@ export class UnifiedReasoningStateMachine extends Construct {
           }
         )
       )
-      .next(sharedUpdateDDB1)
+      .next(sharedUpdateDB1)
       .next(updateEvent(1))
       .next(unifiedReasoningTask)
-      .next(updateDDB(2))
+      .next(updateDB(2))
       .next(updateEvent(2))
       .next(highlightProcessMap.itemProcessor(
         new sfn.Pass(this, 'ParseTimeframes', {
@@ -320,7 +330,7 @@ export class UnifiedReasoningStateMachine extends Construct {
           .otherwise(waitForHighlightTranscriptionJob)
         )
       ))
-      .next(updateDDB(3))
+      .next(updateDB(3))
       .next(updateEvent(3));
 
     // Create role for the state machine
@@ -329,11 +339,6 @@ export class UnifiedReasoningStateMachine extends Construct {
       inlinePolicies: {
         'StateMachineExecutionPolicy': new PolicyDocument({
           statements: [
-            // DynamoDB permissions
-            new PolicyStatement({
-              actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
-              resources: [props.historyTable.tableArn, props.highlightTable.tableArn]
-            }),
             // S3 permissions
             new PolicyStatement({
               actions: ['s3:GetObject', 's3:PutObject', 's3:HeadObject'],

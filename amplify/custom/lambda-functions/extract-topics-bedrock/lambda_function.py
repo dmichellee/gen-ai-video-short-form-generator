@@ -4,8 +4,10 @@ import botocore
 import os
 import time
 
+from db_utils.connection import get_db_connection
+from db_utils.queries import get_history
+
 s3 = boto3.client('s3')
-dynamodb = boto3.resource('dynamodb')
 bedrock = boto3.client(
     service_name='bedrock-runtime',
     region_name='us-west-2',
@@ -14,16 +16,19 @@ bedrock = boto3.client(
 
 def lambda_handler(event, context):
     bucket_name = os.environ["BUCKET_NAME"]
-    table_name = os.environ["HISTORY_TABLE_NAME"]
 
     uuid = event['uuid']
     source_file_key = f"videos/{uuid}/Transcript.json"
 
-    history = dynamodb.Table(table_name)
-    video_history = history.get_item(Key={'id': uuid})
-    modelID = video_history['Item']['modelID']
-    theme = video_history['Item'].get('theme', 'general')
-    num_videos = video_history['Item'].get('numberOfVideos', 5)
+    conn = get_db_connection()
+    try:
+        video_history = get_history(conn, uuid)
+    finally:
+        conn.close()
+
+    modelID = video_history['model_id']
+    theme = video_history.get('theme', 'general')
+    num_videos = video_history.get('number_of_videos', 5)
     
     response = s3.get_object(Bucket=bucket_name, Key=source_file_key)
     transcript_json = json.load(response['Body'])
@@ -36,7 +41,7 @@ def lambda_handler(event, context):
         'topics': topics,
         'uuid': uuid,
         'modelID': modelID,
-        'owner': video_history["Item"]["owner"],
+        'owner': video_history['owner'],
         'script': script
     }
 
@@ -75,7 +80,6 @@ def get_topics_from_transcript(script, modelID, theme='general', num_videos=5):
     Respond only with the JSON structure above, filled with the extracted topics.
     """
 
-    # 메시지 구조 설정
     messages = [
         {
             "role": "user",
@@ -83,10 +87,8 @@ def get_topics_from_transcript(script, modelID, theme='general', num_videos=5):
         }
     ]
 
-    # 시스템 프롬프트 설정 (필요한 경우)
     system_prompts = [{"text": f"You are an AI assistant that extracts {theme}-focused topics from video transcripts."}]
 
-    # inference 설정
     inference_config = {
         "temperature": 0.5,
         "maxTokens": 4096,
@@ -94,7 +96,6 @@ def get_topics_from_transcript(script, modelID, theme='general', num_videos=5):
     }
 
     try:
-        # Bedrock API 호출
         response = bedrock.converse(
             modelId=modelID,
             messages=messages,
@@ -102,10 +103,8 @@ def get_topics_from_transcript(script, modelID, theme='general', num_videos=5):
             inferenceConfig=inference_config
         )
 
-        # 응답에서 텍스트 추출
         rawTopics = response['output']['message']['content'][0]['text']
 
-        # JSON 부분만 추출
         firstIndex = rawTopics.find('{')
         endIndex = rawTopics.rfind('}')
         

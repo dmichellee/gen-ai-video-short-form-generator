@@ -1,11 +1,11 @@
 from datetime import datetime, UTC
 import json
-import boto3
 import os
 import uuid
 import time
 
-dynamodb = boto3.resource('dynamodb')
+from db_utils.connection import get_db_connection
+from db_utils.queries import put_gallery
 
 def convert_seconds_to_timecode(seconds):
     seconds = float(seconds)
@@ -220,22 +220,22 @@ def lambda_handler(event, context):
     
     inputTemplate, outputTemplate, output_key = create_new_video(videoId, index, bucket_name, sections, vertical, videoName)
 
-    table_name = os.environ["GALLERY_TABLE_NAME"]
-    gallery_table = dynamodb.Table(table_name)
     timestamp = datetime.now(UTC).isoformat()[:-6]+"Z"
 
-    video = {
+    gallery_data = {
         "question": question,
         "id": str(uuid.uuid4()),
-        "historyId": videoId,
-        "highlightId": videoName,
+        "history_id": videoId,
+        "highlight_id": videoName,
         "location": output_key+".mp4",
-        "createdAt": timestamp,
-        "updatedAt": timestamp,
         "type": "gallery"
     }
 
-    gallery_table.put_item(Item=video)
+    conn = get_db_connection()
+    try:
+        put_gallery(conn, gallery_data)
+    finally:
+        conn.close()
 
     
     return {

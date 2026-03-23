@@ -2,16 +2,19 @@ import { IBucket } from 'aws-cdk-lib/aws-s3';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions'
 import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks'
 import { Construct } from 'constructs';
-import { ITable } from 'aws-cdk-lib/aws-dynamodb';
+import { LayerVersion } from 'aws-cdk-lib/aws-lambda';
 import { MakeShortTemplate, CreateBackground } from '../resource';
 import { Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
+import { IVpc, ISecurityGroup, SubnetSelection } from 'aws-cdk-lib/aws-ec2';
 
 
 type GenerateShortStateMachineProps = {
   bucket: IBucket,
-  historyTable: ITable,
-  highlightTable: ITable,
-  galleryTable: ITable
+  dbSecretArn: string,
+  dbUtilsLayer: LayerVersion,
+  vpc: IVpc,
+  securityGroups: ISecurityGroup[],
+  vpcSubnets: SubnetSelection,
 };
 
 export class GenerateShortStateMachine extends Construct {
@@ -31,9 +34,13 @@ export class GenerateShortStateMachine extends Construct {
 
       // lambda
       const createBackgroundFunc = new CreateBackground(this, "CreateBackgroundFunc", {bucket: props.bucket})
-      const mediaConvertTemplateFunc = new MakeShortTemplate(this, "MediaConvertTemplateFunc", {table: props.galleryTable.tableName})
-
-      props.galleryTable.grantReadWriteData(mediaConvertTemplateFunc.handler)
+      const mediaConvertTemplateFunc = new MakeShortTemplate(this, "MediaConvertTemplateFunc", {
+        dbSecretArn: props.dbSecretArn,
+        dbUtilsLayer: props.dbUtilsLayer,
+        vpc: props.vpc,
+        securityGroups: props.securityGroups,
+        vpcSubnets: props.vpcSubnets,
+      })
 
       // definition
 

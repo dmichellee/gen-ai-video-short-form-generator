@@ -1,0 +1,7 @@
+project_name       = "aws-shorts"
+environment        = "dev"
+vpc_cidr           = "10.0.0.0/16"
+db_name            = "awsshorts"
+db_master_username = "dbadmin"
+min_acu            = 0.5
+max_acu            = 4
