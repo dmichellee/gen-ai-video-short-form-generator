@@ -17,8 +17,8 @@ const VideoUploadComponent: React.FC = () => {
   const [tileValue, setTileValue] = useState("upload");
   const [uuid, setUuid] = useState("");
   const [selectedModel, setSelectedModel] = useState({
-    label: "Claude 4 Sonnet",
-    value: "us.anthropic.claude-4-sonnet-20250514-v1:0",
+    label: "Claude Sonnet 4.6",
+    value: "us.anthropic.claude-sonnet-4-6",
   });
   const [numberOfVideos, setNumberOfVideos] = useState("1");
   const [theme, setTheme] = useState("");
