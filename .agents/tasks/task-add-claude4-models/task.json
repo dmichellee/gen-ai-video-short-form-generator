@@ -1,0 +1,7 @@
+{
+  "task_id": "task-add-claude4-models",
+  "task_description": "Add Claude 4 Opus and Claude 4 Sonnet to the Bedrock model list used throughout the application. This includes the frontend model dropdown, the default selected model, the Step Functions routing logic (to route them through the extended thinking / unified reasoning path), and the unified-reasoning Lambda function's model-specific handling.",
+  "status": "in_progress",
+  "feature_order": ["FEAT-001", "FEAT-002"],
+  "blocked_reason": null
+}
